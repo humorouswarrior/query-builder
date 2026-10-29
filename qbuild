@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""qbuild — turn plain English into a regex or a SQL query with the local LLM, then VERIFY it locally.
+
+  qbuild regex "an ISO date like 2026-10-26"                  pattern + explanation + passing test cases
+  qbuild regex "hex colour" -m "#fff" -m "#A1B2C3" -n "fff"   your examples are checked first
+  qbuild regex "IPv4 address" --on access.log                 also show matching lines of a file
+  qbuild sql "top 5 customers by total spend" --db shop.db    reads the schema, checks the query (read-only)
+  qbuild sql "…" --db shop.db --run                           …and shows the result rows
+  qbuild sql "…" --schema schema.sql                          tests the query on generated sample data
+
+Verification: regexes are run against every example with Python's `re`; SQL is compiled and run with
+SQLite. Failures go back to the model to fix (up to 3 attempts). Your database is never written to.
+Needs the local server (`llm start`). Python standard library only.
+"""
+import argparse, json, os, re, sqlite3, sys, urllib.error, urllib.request
+
+URL = f"http://{os.environ.get('LLM_HOST', '127.0.0.1')}:{os.environ.get('LLM_PORT', '8080')}"
+ATTEMPTS = 3      # normal retry budget…
+MAX_ATTEMPTS = 5  # …extended while each attempt fails fewer checks than the one before
+B, G, R, D, N = ("\033[1m", "\033[32m", "\033[31m", "\033[2m", "\033[0m") if sys.stdout.isatty() else ("",) * 5
+
+
+# ── local LLM ────────────────────────────────────────────────────────────────
+def pick_model(requested):
+    if requested:
+        return requested
+    try:
+        data = json.load(urllib.request.urlopen(URL + "/models", timeout=5))["data"]
+    except (urllib.error.URLError, OSError, ValueError, KeyError):
+        sys.exit(f"qbuild: no local LLM server at {URL}. Start it with: llm start")
+    loaded = [m["id"] for m in data if m.get("status", {}).get("value", "loaded") == "loaded"]
+    return loaded[0] if loaded else "coder"  # coder is the best at code; used only if nothing is loaded
+
+
+def ask_json(model, system, messages, schema):
+    """Chat request whose reply is forced to match a JSON schema."""
+    body = {"model": model, "temperature": 0.2, "max_tokens": 1500,
+            "messages": [{"role": "system", "content": system}, *messages],
+            "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"},
+            "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}}
+    req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            text = json.load(r)["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as e:
+        sys.exit(f"qbuild: server error {e.code}: {e.read().decode(errors='replace')[:200]}")
+    except (urllib.error.URLError, OSError) as e:
+        sys.exit(f"qbuild: cannot reach {URL} ({e}). Start the server with: llm start")
+    try:
+        return json.loads(text or ""), text
+    except ValueError:  # cut off at max_tokens or otherwise malformed: let the retry loop handle it
+        return None, text or ""
+
+
+def solve(model, system, task, schema, verify, label):
+    """Ask → verify → feed failures back, up to ATTEMPTS times. Returns (answer, report, attempts)."""
+    messages = [{"role": "user", "content": task}]
+    answer, report, prev_bad, attempt = None, None, None, 0
+    while attempt < MAX_ATTEMPTS:
+        attempt += 1
+        if attempt > ATTEMPTS and not (report and prev_bad is not None and report.get("n_bad", 99) < prev_bad):
+            attempt -= 1  # this attempt never happened
+            break  # past the normal budget, keep going only while the model is still improving
+        prev_bad = report.get("n_bad") if report else None
+        print(f"{D}asking {model} (attempt {attempt})…{N}", file=sys.stderr)
+        answer, raw = ask_json(model, system, messages, schema)
+        if answer is None:
+            print(f"{D}  reply was not complete JSON; retrying{N}", file=sys.stderr)
+            messages += [{"role": "assistant", "content": raw[:2000]},
+                         {"role": "user", "content": "Your reply was cut off or was not valid JSON. "
+                                                     "Answer again, shorter, in the required JSON format."}]
+            continue
+        report = verify(answer)
+        if report["ok"]:
+            return answer, report, attempt
+        print(f"{D}  {label} failed verification: {report['summary']}{N}", file=sys.stderr)
+        messages += [{"role": "assistant", "content": raw},
+                     {"role": "user", "content": f"That failed verification:\n{report['feedback']}\n"
+                                                 "Fix it and answer again in the same JSON format."}]
+    if answer is None or report is None:
+        sys.exit(f"qbuild: the model did not return valid JSON in {attempt} attempts; try rephrasing "
+                 "the request or --model coder")
+    return answer, report, attempt
+
+
+# ── regex ────────────────────────────────────────────────────────────────────
+# Length limits keep a looping model from running out of tokens mid-JSON (it happened with a 41-char example).
+EXAMPLES = {"type": "array", "maxItems": 12, "items": {"type": "string", "maxLength": 120}}
+REGEX_SCHEMA = {"type": "object", "required": ["pattern", "flags", "explanation", "should_match", "should_not_match"],
+                "properties": {"pattern": {"type": "string", "maxLength": 400},
+                               "flags": {"type": "string", "maxLength": 4,
+                                         "description": "letters from i, m, s, x or empty"},
+                               "explanation": {"type": "string", "maxLength": 600},
+                               "should_match": EXAMPLES, "should_not_match": EXAMPLES}}
+TESTS_SCHEMA = {"type": "object", "required": ["should_match", "should_not_match"],
+                "properties": {"should_match": EXAMPLES, "should_not_match": EXAMPLES}}
+TESTS_SYSTEM = """You write test cases for a regular expression that someone else will write later.
+You only see the description; do NOT write a regex.
+- should_match: 6-10 strings that satisfy every rule. Include boundary cases: the shortest and the longest
+  allowed values, each optional part both present and absent, and realistic values that an over-strict
+  pattern would wrongly reject (e.g. a long number written without optional separators).
+- should_not_match: 6-10 near-misses. For EACH rule in the description, include a string that breaks only
+  that one rule (wrong case, one character too short or too long, an out-of-range number, a forbidden
+  character, a missing or doubled separator, …).
+- Write exact strings (no quotes or ellipses inside them), each under 100 characters.
+- Follow the description literally: do not add rules it doesn't state, and do not drop any it does."""
+REGEX_SYSTEM = """You write regular expressions in Python `re` / PCRE syntax.
+- The pattern is tested with fullmatch against whole strings and used to search inside lines of text,
+  so NEVER add ^ or $ anchors.
+- flags: any of i (ignore case), m (multiline), s (dot matches newline), x (verbose); empty string if none.
+- explanation: one or two plain sentences on how the pattern works.
+- should_match: 4-6 realistic strings that must match, including edge cases.
+- should_not_match: 4-6 near-misses that must NOT match.
+Prefer readable patterns over clever ones."""
+FLAG_BITS = {"i": re.I, "m": re.M, "s": re.S, "x": re.X}
+
+
+def compile_regex(pattern, flags):
+    bits = 0
+    for c in (flags or "").lower():
+        bits |= FLAG_BITS.get(c, 0)
+    return re.compile(pattern, bits)
+
+
+def generate_tests(model, description, user_match, user_no_match):
+    """Independent test cases written from the description alone, before (and without seeing) any pattern."""
+    task = f"Description: {description}"
+    if user_match or user_no_match:
+        task += f"\nThe author's own examples (keep consistent with them): must match {json.dumps(user_match)}, " \
+                f"must not match {json.dumps(user_no_match)}"
+    print(f"{D}writing independent test cases with {model}…{N}", file=sys.stderr)
+    for _ in range(2):
+        tests, _raw = ask_json(model, TESTS_SYSTEM, [{"role": "user", "content": task}], TESTS_SCHEMA)
+        if tests:
+            pos = [s for s in tests.get("should_match", []) if s]
+            neg = [s for s in tests.get("should_not_match", []) if s and s not in pos]
+            return pos, neg
+    return [], []  # couldn't get tests: fall back to the model's own examples only
+
+
+def normalize(answer):
+    """Move a leading inline (?flags) into `flags` and drop redundant ^/$ (every check uses fullmatch)."""
+    p, flags = answer.get("pattern", ""), answer.get("flags", "") or ""
+    m = re.match(r"\(\?([imsx]+)\)", p)
+    if m:
+        p, flags = p[m.end():], "".join(sorted(set(flags + m.group(1))))
+    stripped = re.sub(r"(?<!\\)\$$", "", re.sub(r"^\^", "", p))
+    try:
+        re.compile(stripped)
+        p = stripped
+    except re.error:
+        pass
+    answer["pattern"], answer["flags"] = p, "".join(c for c in flags.lower() if c in FLAG_BITS)
+    return answer
+
+
+def hints(bad, results):
+    """Plain-language diagnoses for common mistakes, appended to the retry feedback."""
+    out = []
+    positives = [r["text"] for r in results if r["expect"] and not r.get("overruled")]
+    if any(not r["expect"] and r["got"] and r["text"].lower() in {s.lower() for s in positives}
+           and r["text"] not in positives for r in bad):
+        out.append("Matching must be case-sensitive: remove the i flag and any (?i), and use the exact letter case.")
+    failing_pos = [r["text"] for r in bad if r["expect"]]
+    if failing_pos and positives and min(map(len, failing_pos)) <= min(map(len, positives)):
+        out.append("A very short valid value is rejected: check the minimum lengths / lower bounds of quantifiers.")
+    if any(r["expect"] and re.search(r"\d{4,}", r["text"]) for r in bad):
+        out.append("A long run of digits is rejected: separators may be optional, so allow plain digits too.")
+    return out
+
+
+# Authority order: your examples > independent tests > the pattern-writer's own examples.
+RANK = {"you": 0, "tests": 1, "model": 2}
+
+
+def check_regex(answer, user_match=(), user_no_match=(), test_match=(), test_no_match=()):
+    """fullmatch every example. A lower-ranked example that contradicts a higher-ranked one is dropped."""
+    normalize(answer)
+    try:
+        rx = compile_regex(answer["pattern"], answer.get("flags", ""))
+    except re.error as e:
+        return {"ok": False, "n_bad": 99, "core_ok": False, "user_ok": False, "summary": f"does not compile ({e})",
+                "feedback": f"The pattern does not compile: {e}", "results": [], "model_wrong": 0, "tests_wrong": 0}
+    results = []
+    for source, expect, items in (("you", True, user_match), ("you", False, user_no_match),
+                                  ("tests", True, test_match), ("tests", False, test_no_match),
+                                  ("model", True, answer.get("should_match", [])),
+                                  ("model", False, answer.get("should_not_match", []))):
+        for s in items:
+            results.append({"text": s, "expect": expect, "got": bool(rx.fullmatch(s)), "source": source})
+    claims = {}
+    for r in results:  # strongest claim about each string
+        if r["text"] not in claims or RANK[r["source"]] < RANK[claims[r["text"]]["source"]]:
+            claims[r["text"]] = r
+    for r in results:
+        r["overruled"] = claims[r["text"]]["expect"] != r["expect"]
+    bad = [r for r in results if r["got"] != r["expect"] and not r["overruled"]]
+    for r in bad:
+        r["wrong"] = True
+    feedback = "\n".join(f"- {r['text']!r} should {'match' if r['expect'] else 'NOT match'} but "
+                         f"{'did not' if r['expect'] else 'did'}" for r in bad)
+    if any(r["source"] == "model" for r in bad):
+        feedback += ("\nIf one of YOUR OWN examples demands more than the request asked for (e.g. extra "
+                     "validation), drop or correct that example instead of changing the pattern.")
+    for h in hints(bad, results):
+        feedback += f"\nHint: {h}"
+    count = lambda src: sum(r["source"] == src for r in bad)
+    return {"ok": not bad and bool(results), "n_bad": len(bad),
+            "core_ok": not count("you") and not count("tests"),
+            "user_ok": not count("you"), "model_wrong": count("model"),
+            "tests_wrong": count("tests"),
+            "summary": f"{len(bad)} of {len(results)} examples wrong",
+            "feedback": feedback or "No examples were given; include should_match and should_not_match.",
+            "results": results}
+
+
+def cmd_regex(a):
+    if not a.description.strip():
+        sys.exit("qbuild regex: the description is empty")
+    if a.on and not os.access(a.on, os.R_OK):
+        sys.exit(f"qbuild regex: cannot read --on file: {a.on}")
+    model = pick_model(a.model)
+    # 1. tests first, written from the description alone (they don't share the pattern's blind spots)
+    t_pos, t_neg = ([], []) if a.no_tests else generate_tests(model, a.description, a.match, a.no_match)
+    # 2. the pattern, which must pass your examples and the independent tests
+    task = f"Write a regex for: {a.description}"
+    must = a.match + t_pos
+    must_not = a.no_match + [s for s in t_neg if s not in a.match]
+    if must:
+        task += f"\nIt MUST match: {json.dumps(must)}"
+    if must_not:
+        task += f"\nIt must NOT match: {json.dumps(must_not)}"
+    answer, report, attempts = solve(model, REGEX_SYSTEM, task, REGEX_SCHEMA,
+                                     lambda ans: check_regex(ans, a.match, a.no_match, t_pos, t_neg), "regex")
+    passed = report["core_ok"] and bool(report["results"])
+    if a.json:
+        print(json.dumps({**answer, "verified": report["ok"], "verified_against_tests": passed,
+                          "verified_against_user_examples": report["user_ok"], "attempts": attempts,
+                          "independent_tests": len(t_pos) + len(t_neg), "tests": report["results"]}, indent=2))
+        return 0 if passed else 1
+    flags = answer.get("flags") or ""
+    print(f"\n{B}Pattern{N}  {answer['pattern']}" + (f"   {D}flags: {flags}{N}" if flags else ""))
+    print(f"{B}How{N}      {answer['explanation']}\n")
+    seen = set()
+    for r in report["results"]:
+        if (r["text"], r["expect"]) in seen or r["overruled"]:
+            continue  # same string listed twice, or contradicted by a higher-ranked example
+        seen.add((r["text"], r["expect"]))
+        ok = r["got"] == r["expect"]
+        mark = f"{G}✓{N}" if ok else f"{R}✗{N}"
+        note = "  ← the pattern-writer's own example" if (not ok and r["source"] == "model") else ""
+        print(f"  {mark} {'match   ' if r['expect'] else 'no match'}  {r['text']!r}  {D}({r['source']}){note}{N}")
+    n_tests = len(t_pos) + len(t_neg)
+    basis = ("your examples + " if (a.match or a.no_match) else "") + \
+            (f"{n_tests} independent tests" if n_tests else "the model's own examples")
+    if report["ok"]:
+        status = f"{G}verified: all examples pass ({basis}){N}"
+    elif passed:
+        status = f"{G}verified against {basis}{N}; {report['model_wrong']} of the pattern-writer's own " \
+                 "examples disagree (usually rules you didn't ask for)"
+    elif report["user_ok"] and report["tests_wrong"]:
+        status = f"{R}NOT verified: {report['tests_wrong']} independent test(s) fail.{N} Check the ✗ lines: " \
+                 "if a test is wrong for your needs, pass the right answer with -m/-n"
+    else:
+        status = f"{R}NOT verified: your examples fail ({report['summary']}){N}"
+    print(f"\n{B}Result{N}   {status}, after {attempts} attempt(s)")
+    py_flags = "".join(f" | re.{c.upper()}" for c in flags if c in FLAG_BITS).lstrip(" |")
+    quoted = "r'" + answer["pattern"].replace("'", "\\'") + "'"
+    print(f"{B}Use{N}      python: re.fullmatch({quoted}, s{', ' + py_flags if py_flags else ''})")
+    print(f"         grep:   grep -P{'i' if 'i' in flags else ''} '{answer['pattern'].replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}' FILE")
+    if a.on:
+        # anchors would only match whole lines; strip them so the pattern is found inside lines
+        search = re.sub(r"^\^", "", answer["pattern"])
+        search = re.sub(r"(?<!\\)\$$", "", search)
+        rx = compile_regex(search, flags)
+        with open(a.on, errors="replace") as f:
+            hits = [(i, l.rstrip("\n")) for i, l in enumerate(f, 1) if rx.search(l)]
+        print(f"\n{B}Matches in {a.on}{N} ({len(hits)} lines, searching anywhere in each line)")
+        for i, line in hits[:20]:
+            print(f"  {D}{i:>5}{N}  {line[:160]}")
+        if len(hits) > 20:
+            print(f"  {D}… {len(hits) - 20} more{N}")
+    return 0 if passed else 1
+
+
+# ── SQL ──────────────────────────────────────────────────────────────────────
+SQL_SCHEMA = {"type": "object", "required": ["sql", "explanation", "sample_data"],
+              "properties": {"sql": {"type": "string", "maxLength": 4000},
+                             "explanation": {"type": "string", "maxLength": 800},
+                             "sample_data": {"type": "string", "maxLength": 4000,
+                                             "description": "INSERT statements creating a few rows that exercise the query"}}}
+
+
+def sql_system(dialect):
+    return f"""You write {dialect} SQL queries for the schema you are given.
+- Use only tables and columns that exist in the schema. Never invent columns.
+- Write a single statement. Prefer explicit JOINs, readable aliases and an ORDER BY when order matters.
+- Do not add a trailing semicolon. Do not modify data unless the request explicitly asks for it.
+- explanation: one or two plain sentences on what the query does.
+- sample_data: 3-8 INSERT statements (SQLite-compatible) for the schema's tables that make the query return
+  a meaningful result, so it can be tested."""
+
+
+def schema_from_db(path):
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    rows = con.execute("SELECT sql FROM sqlite_master WHERE type IN ('table','view','index') "
+                       "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type DESC, name").fetchall()
+    con.close()
+    if not rows:
+        sys.exit(f"qbuild: {path} has no tables")
+    return ";\n".join(r[0] for r in rows) + ";"
+
+
+def is_read_only(sql):
+    # ignore keywords inside string literals, quoted identifiers and comments: WHERE status = 'replace' is fine
+    code = re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S)
+    return re.match(r"^\s*(with|select|explain|values)\b", code, re.I) is not None and \
+        not re.search(r"\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum|reindex)\b"
+                      r"|;\s*\S", code, re.I)
+
+
+def load_schema(a):
+    """Read and sanity-check the schema BEFORE asking the model, so bad inputs fail fast and clearly."""
+    if a.db:
+        if not os.path.isfile(a.db):
+            sys.exit(f"qbuild: database not found: {a.db}")
+        try:
+            return schema_from_db(a.db)
+        except sqlite3.DatabaseError as e:
+            sys.exit(f"qbuild: {a.db} is not a readable SQLite database ({e})")
+    try:
+        with open(a.schema) as f:
+            schema = f.read()
+    except OSError as e:
+        sys.exit(f"qbuild: cannot read schema file {a.schema}: {e.strerror}")
+    mem = sqlite3.connect(":memory:")
+    try:
+        mem.executescript(schema)
+        tables = mem.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+    except sqlite3.Error as e:
+        sys.exit(f"qbuild: {a.schema} is not valid SQLite schema SQL: {e}")
+    finally:
+        mem.close()
+    if not tables:
+        sys.exit(f"qbuild: {a.schema} defines no tables (it needs CREATE TABLE statements)")
+    return schema
+
+
+def check_sql(answer, schema, db_path, dialect):
+    sql = answer["sql"].strip().rstrip(";")
+    results = []
+    if dialect != "sqlite":
+        return {"ok": True, "summary": "not verified", "feedback": "", "results": [],
+                "note": f"verification uses SQLite, so it's skipped for {dialect}"}
+    # 1. compiles against the real database (read-only, query planned but not executed)
+    if db_path:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            con.execute(f"EXPLAIN QUERY PLAN {sql}" if is_read_only(sql) else f"EXPLAIN {sql}")
+            results.append(("compiles against your database (read-only)", True, ""))
+        except sqlite3.Error as e:
+            results.append(("compiles against your database (read-only)", False, str(e)))
+        finally:
+            con.close()
+    # 2. runs on sample data in a throw-away in-memory database
+    mem = sqlite3.connect(":memory:")
+    rows, cols = [], []
+    try:
+        mem.executescript(schema)
+        try:
+            mem.executescript(answer.get("sample_data", ""))
+            results.append(("sample data loads", True, ""))
+        except sqlite3.Error as e:
+            results.append(("sample data loads", False, str(e)))
+        try:
+            cur = mem.execute(sql)
+            cols = [d[0] for d in cur.description or []]
+            rows = cur.fetchmany(10)
+            results.append(("runs on the sample data", True, f"{len(rows)} row(s)"))
+        except sqlite3.Error as e:
+            results.append(("runs on the sample data", False, str(e)))
+    finally:
+        mem.close()
+    bad = [r for r in results if not r[1]]
+    return {"ok": not bad, "n_bad": len(bad), "summary": "; ".join(f"{n}: {e}" for n, _, e in bad),
+            "feedback": "\n".join(f"- {n} FAILED: {e}" for n, _, e in bad), "results": results,
+            "sample_rows": rows, "sample_cols": cols}
+
+
+def result_rows(sql, db_path, schema, sample_sqls, limit=5000):
+    """Rows of a read-only query on the real DB (read-only) or, without one, on a DB of all sample data."""
+    if db_path:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    else:
+        con = sqlite3.connect(":memory:")
+        con.executescript(schema)
+        for s in sample_sqls:
+            try:
+                con.executescript(s or "")
+            except sqlite3.Error:
+                pass  # a duplicate key from the second sample set is fine
+    try:
+        return con.execute(sql).fetchmany(limit)
+    finally:
+        con.close()
+
+
+def same_result(a, b):
+    """Same rows, ignoring row order, column order/naming, extra columns on either side, float noise."""
+    norm = lambda v: round(v, 2) if isinstance(v, float) else v
+    a = [[norm(v) for v in r] for r in a]
+    b = [[norm(v) for v in r] for r in b]
+    if len(a) != len(b):
+        return False
+    if not a:
+        return True
+    small, big = (a, b) if len(a[0]) <= len(b[0]) else (b, a)
+    bcols, used, mapping = list(zip(*big)), set(), []
+    for col in zip(*small):
+        key = sorted(map(str, col))
+        cand = [j for j, c in enumerate(bcols) if j not in used and sorted(map(str, c)) == key]
+        if not cand:
+            return False
+        mapping.append(cand[0]); used.add(cand[0])
+    proj = sorted(str(tuple(r[j] for j in mapping)) for r in big)
+    return proj == sorted(str(tuple(r)) for r in small)
+
+
+def cross_check(model, system, schema, question, answer, db_path):
+    """Ask for the same answer by a DIFFERENT method and compare results. Disagreement → reconcile once.
+    Returns (answer, status, detail) with status in {"agree", "reconciled", "disagree", "skipped"}."""
+    def alternative(primary):
+        task = (f"Schema:\n{schema}\n\nQuestion: {question}\n\nAnother author answered with:\n{primary['sql']}\n\n"
+                "Independently write a query that answers the same question with a DIFFERENT method (e.g. a "
+                "subquery instead of a join, a window function instead of GROUP BY, NOT EXISTS instead of NOT IN). "
+                "Do not copy their mistakes: re-read the question carefully. Return the same columns.")
+        alt, _ = ask_json(model, system, [{"role": "user", "content": task}], SQL_SCHEMA)
+        return alt
+
+    def rows(ans, samples):
+        try:
+            return result_rows(ans["sql"].strip().rstrip(";"), db_path, schema, samples)
+        except sqlite3.Error:
+            return None
+
+    print(f"{D}cross-checking with a different method…{N}", file=sys.stderr)
+    alt = alternative(answer)
+    if not alt or not is_read_only(alt.get("sql", "")):
+        return answer, "skipped", "no usable alternative query"
+    samples = [answer.get("sample_data", ""), alt.get("sample_data", "")]
+    r1, r2 = rows(answer, samples), rows(alt, samples)
+    if r2 is None:
+        return answer, "skipped", "the alternative query did not run"
+    if r1 is not None and same_result(r1, r2):
+        return answer, "agree", f"{len(r1)} row(s) from both methods"
+    # disagreement: show both results and let the model decide (or write a corrected query)
+    print(f"{D}  the two methods disagree; reconciling…{N}", file=sys.stderr)
+    task = (f"Schema:\n{schema}\n\nQuestion: {question}\n\nTwo queries were written for this question but return "
+            f"different results.\n\nQuery A:\n{answer['sql']}\nFirst rows of A: {json.dumps((r1 or [])[:8], default=str)}"
+            f"\n\nQuery B:\n{alt['sql']}\nFirst rows of B: {json.dumps(r2[:8], default=str)}\n\n"
+            "Work out which one answers the question correctly (or write a corrected query) and return it.")
+    final, _ = ask_json(model, system, [{"role": "user", "content": task}], SQL_SCHEMA)
+    if not final or not is_read_only(final.get("sql", "")):
+        return answer, "disagree", "two methods disagree and reconciling failed"
+    rf = rows(final, samples + [final.get("sample_data", "")])
+    if rf is not None and (same_result(rf, r2) or (r1 is not None and same_result(rf, r1))):
+        if not final.get("sample_data"):
+            final["sample_data"] = answer.get("sample_data", "")
+        return final, "reconciled", "the methods disagreed; the model re-derived the answer and it matches one of them"
+    return answer, "disagree", "two methods return different results; check the query carefully"
+
+
+def print_table(cols, rows, indent="  "):
+    if not cols:
+        return
+    cells = [[str(c) for c in cols]] + [["NULL" if v is None else str(v) for v in r] for r in rows]
+    widths = [min(30, max(len(row[i]) for row in cells)) for i in range(len(cols))]
+    for n, row in enumerate(cells):
+        print(indent + "  ".join(v[:30].ljust(w) for v, w in zip(row, widths)))
+        if n == 0:
+            print(indent + "  ".join("─" * w for w in widths))
+
+
+def cmd_sql(a):
+    if not (a.db or a.schema):
+        sys.exit("qbuild sql: give --db FILE.sqlite (schema is read from it) or --schema FILE.sql")
+    if not a.question.strip():
+        sys.exit("qbuild sql: the question is empty")
+    if a.limit < 1:
+        sys.exit("qbuild sql: --limit must be at least 1")
+    schema = load_schema(a)
+    model = pick_model(a.model)
+    task = f"Schema:\n{schema}\n\nWrite a query for: {a.question}"
+    verify = lambda ans: check_sql(ans, schema, a.db, a.dialect)
+    answer, report, attempts = solve(model, sql_system(a.dialect), task, SQL_SCHEMA, verify, "query")
+    xstatus, xdetail = "skipped", "--no-cross-check"
+    if not a.no_cross_check and report["ok"] and a.dialect == "sqlite" and is_read_only(answer["sql"]):
+        answer, xstatus, xdetail = cross_check(model, sql_system(a.dialect), schema, a.question, answer, a.db)
+        if xstatus == "reconciled":
+            report = verify(answer)  # the reconciled query must pass the normal checks too
+        report["results"].append(("cross-checked with a different method", xstatus in ("agree", "reconciled"),
+                                  xdetail))
+        if xstatus == "disagree":
+            report["ok"] = False
+            report["summary"] = xdetail
+    sql = answer["sql"].strip().rstrip(";")
+    real_rows, real_cols, run_note = None, [], ""
+    if a.run and a.db:
+        if is_read_only(sql) and report["ok"]:
+            con = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
+            cur = con.execute(sql)
+            real_cols, real_rows = [d[0] for d in cur.description or []], cur.fetchmany(a.limit)
+            con.close()
+        else:
+            run_note = "not run: only verified, read-only SELECT queries are executed on your database"
+    if a.json:
+        print(json.dumps({**answer, "verified": report["ok"], "attempts": attempts, "cross_check": xstatus,
+                          "checks": [{"check": n, "ok": ok, "detail": e} for n, ok, e in report["results"]],
+                          "rows": real_rows}, indent=2, default=str))
+        return 0 if report["ok"] else 1
+    print(f"\n{B}SQL{N}\n  {sql.replace(chr(10), chr(10) + '  ')}\n")
+    print(f"{B}How{N}  {answer['explanation']}\n")
+    if report.get("note"):
+        print(f"  {D}{report['note']}{N}")
+    for name, ok, detail in report["results"]:
+        print(f"  {G + '✓' if ok else R + '✗'}{N} {name}" + (f"  {D}{detail}{N}" if detail else ""))
+    if not is_read_only(sql):
+        print(f"\n  {R}⚠ this statement changes data. It was only tested on throw-away sample data.{N}")
+    if report.get("sample_rows") is not None and report.get("sample_cols"):
+        print(f"\n{B}On sample data{N}")
+        print_table(report["sample_cols"], report["sample_rows"])
+    if real_rows is not None:
+        print(f"\n{B}On {a.db}{N} (first {a.limit} rows, read-only)")
+        print_table(real_cols, real_rows)
+    if run_note:
+        print(f"\n  {D}{run_note}{N}")
+    status = f"{G}verified{N}" if report["ok"] else f"{R}NOT verified ({report['summary']}){N}"
+    print(f"\n{B}Result{N} {status} after {attempts} attempt(s)")
+    return 0 if report["ok"] else 1
+
+
+def main():
+    p = argparse.ArgumentParser(prog="qbuild", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
+    p.add_argument("--model", help="coder, fast or chat (default: the loaded model)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("regex", help="plain English → verified regex")
+    r.add_argument("description")
+    r.add_argument("-m", "--match", action="append", default=[], help="a string that must match (repeatable)")
+    r.add_argument("-n", "--no-match", action="append", default=[], help="a string that must not match (repeatable)")
+    r.add_argument("--on", metavar="FILE", help="show lines of FILE that the pattern finds")
+    r.add_argument("--no-tests", action="store_true",
+                   help="skip the independent test-writing step (faster, less reliable)")
+    s = sub.add_parser("sql", help="plain English → verified SQL")
+    s.add_argument("question")
+    s.add_argument("--db", metavar="FILE", help="SQLite database: schema is read from it (never written)")
+    s.add_argument("--schema", metavar="FILE", help="a .sql file with CREATE TABLE statements")
+    s.add_argument("--run", action="store_true", help="run a verified SELECT on --db and show rows")
+    s.add_argument("--limit", type=int, default=20, help="rows to show with --run (default 20)")
+    s.add_argument("--dialect", default="sqlite", help="sqlite (verified), or postgres/mysql (written, not verified)")
+    s.add_argument("--no-cross-check", action="store_true",
+                   help="skip comparing against a second query written a different way (faster, less sure)")
+    for sp in (r, s):
+        # also accepted after the subcommand; SUPPRESS keeps these from overwriting the global values
+        sp.add_argument("--model", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        sp.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    a = p.parse_args()
+    sys.exit(cmd_regex(a) if a.cmd == "regex" else cmd_sql(a))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\ncancelled")

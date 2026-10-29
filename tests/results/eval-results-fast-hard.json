@@ -1,0 +1,189 @@
+{
+  "model": "fast-hard",
+  "summary": [
+    {
+      "kind": "regex",
+      "tasks": 8,
+      "correct": 4,
+      "accuracy_pct": 50,
+      "self_verified": 4,
+      "verified_but_wrong": 2,
+      "correct_first_try": 2,
+      "avg_seconds": 36.2
+    },
+    {
+      "kind": "sql",
+      "tasks": 10,
+      "correct": 9,
+      "accuracy_pct": 90,
+      "self_verified": 9,
+      "verified_but_wrong": 0,
+      "correct_first_try": 9,
+      "avg_seconds": 22.9
+    }
+  ],
+  "results": {
+    "regex": [
+      {
+        "task": "a US phone number in exactly one of these forms: (555) 123-4",
+        "seconds": 26.0,
+        "pattern": "\\(\\d{3}\\) \\d{3}-\\d{4}|\\d{3}([-.])\\d{3}\\1\\d{4}",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a 12-hour clock time like 9:05 AM or 12:30 pm: hour 1-12 wit",
+        "seconds": 50.1,
+        "pattern": "(?:[1-9]|1[0-2]):[0-5][0-9] [AP]M",
+        "verified": false,
+        "attempts": 4,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a double-quoted string literal: starts and ends with a doubl",
+        "seconds": 51.8,
+        "correct": false,
+        "verified": false,
+        "error": "qbuild: the model did not return valid JSON in 3 attempts; try rephrasing the request or --model coder"
+      },
+      {
+        "task": "a decimal number literal: optional + or - sign, then digits ",
+        "seconds": 10.8,
+        "pattern": "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a CSS colour: #rgb or #rrggbb hex (any case), or rgb(r, g, b",
+        "seconds": 16.6,
+        "pattern": "(?:#(?:[0-9a-f]{3}|[0-9a-f]{6})|rgb\\(\\s*(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\s*,\\s*(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\s*,\\s*(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\s*\\))",
+        "verified": true,
+        "attempts": 1,
+        "correct": false,
+        "hidden_failures": [
+          "rgb( 0,0,0)"
+        ]
+      },
+      {
+        "task": "a URL slug: lowercase letters and digits forming words separ",
+        "seconds": 50.5,
+        "pattern": "(?=.{3,50}$)[a-z0-9]+(?:-[a-z0-9]+)*",
+        "verified": false,
+        "attempts": 3,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a date DD/MM/YYYY where the day is valid for the month, igno",
+        "seconds": 33.0,
+        "pattern": "(?:,(?:$)?|(?:0[1-9]|[12][0-9]|3[01])/(?:0[13578]|1[02])/(?:\\d{4})|(?:0[1-9]|[12][0-9]|30)/(?:0[469]|11)/(?:\\d{4})|(?:0[1-9]|1[0-9]|2[0-9])/(?:02)/(?:\\d{4}))",
+        "verified": true,
+        "attempts": 2,
+        "correct": false,
+        "hidden_failures": [
+          "29/02/2026"
+        ]
+      },
+      {
+        "task": "any line of text that does NOT contain the text 'secret' in ",
+        "seconds": 50.5,
+        "pattern": "(?!.*\\bsecret\\b).+",
+        "verified": false,
+        "attempts": 3,
+        "correct": false,
+        "hidden_failures": [
+          "",
+          "TopSecret",
+          "secrets"
+        ]
+      }
+    ],
+    "sql": [
+      {
+        "task": "For each product category, the best-selling product by total",
+        "seconds": 39.3,
+        "sql": "SELECT category, name, total_qty FROM ( SELECT p.category, p.name, SUM(oi.quantity) AS total_qty, ROW_NUMBER() OVER (PARTITION BY p.category ORDER BY SUM(oi.quantity) DESC) AS rn FROM products p JOIN order_items oi ON p.id = oi.product_id JOIN orders o ON oi.order_id = o.id WHERE o.status <> 'cancelled' GROUP BY p.id, p.category, p.name ) sub WHERE rn = 1 ORDER BY category;",
+        "verified": false,
+        "attempts": 1,
+        "correct": false
+      },
+      {
+        "task": "Each customer's share of the total revenue from non-cancelle",
+        "seconds": 24.2,
+        "sql": "SELECT c.name, ROUND(100.0 * SUM(oi.quantity * p.price) / total_rev, 1) AS percentage FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id CROSS JOIN (SELECT SUM(oi2.quantity * p2.price) AS total_rev FROM orders o2 JOIN order_items oi2 ON oi2.order_id = o2.id JOIN products p2 ON p2.id = oi2.product_id WHERE o2.status <> 'cancelled') AS t WHERE o.status <> 'cancelled' GROUP BY c.id, c.name ORDER BY percentage DESC;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Customers whose first order was placed on or after 2026-03-0",
+        "seconds": 26.0,
+        "sql": "SELECT c.name, MIN(o.ordered_at) AS first_order_date FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name HAVING MIN(o.ordered_at) >= '2026-03-01' ORDER BY first_order_date",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Monthly revenue from non-cancelled orders in 2026 with a run",
+        "seconds": 28.3,
+        "sql": "SELECT month, ROUND(month_revenue, 2) AS month_revenue, ROUND(cumulative_revenue, 2) AS cumulative_revenue FROM ( SELECT strftime('%Y-%m', o.ordered_at) AS month, SUM(p.price * oi.quantity) AS month_revenue, SUM(SUM(p.price * oi.quantity)) OVER (ORDER BY strftime('%Y-%m', o.ordered_at)) AS cumulative_revenue FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id WHERE o.status <> 'cancelled' AND strftime('%Y', o.ordered_at) = '2026' GROUP BY month ) AS sub ORDER BY month;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Names of products that have never appeared in a cancelled or",
+        "seconds": 17.1,
+        "sql": "SELECT p.name FROM products p WHERE NOT EXISTS ( SELECT 1 FROM order_items oi JOIN orders o ON oi.order_id = o.id WHERE oi.product_id = p.id AND o.status = 'cancelled' ) ORDER BY p.name",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Customers who have ordered at least one electronics product ",
+        "seconds": 23.2,
+        "sql": "SELECT DISTINCT c.name FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id JOIN products p ON p.id = oi.product_id WHERE p.category = 'electronics' AND EXISTS ( SELECT 1 FROM orders o2 JOIN order_items oi2 ON oi2.order_id = o2.id JOIN products p2 ON p2.id = oi2.product_id WHERE o2.customer_id = c.id AND p2.category = 'home' );",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "The second most expensive product: its name and price.",
+        "seconds": 9.7,
+        "sql": "SELECT p.name, p.price FROM products p WHERE p.price = ( SELECT DISTINCT price FROM products ORDER BY price DESC LIMIT 1 OFFSET 1 )",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Number of orders for each day of the week, using SQLite's da",
+        "seconds": 20.1,
+        "sql": "SELECT strftime('%w', ordered_at) AS day_of_week, COUNT(*) AS order_count FROM orders GROUP BY day_of_week ORDER BY day_of_week;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "For each city, the average number of orders per customer liv",
+        "seconds": 18.6,
+        "sql": "SELECT c.city, ROUND(AVG(order_count), 2) AS average FROM customers c LEFT JOIN ( SELECT customer_id, COUNT(*) AS order_count FROM orders GROUP BY customer_id ) o ON c.id = o.customer_id GROUP BY c.city ORDER BY c.city;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Orders whose total value (sum of quantity times unit price) ",
+        "seconds": 22.2,
+        "sql": "SELECT o.id, SUM(oi.quantity * p.price) AS total_value FROM orders o JOIN order_items oi ON o.id = oi.order_id JOIN products p ON oi.product_id = p.id GROUP BY o.id HAVING total_value > ( SELECT AVG(order_total) FROM ( SELECT SUM(oi2.quantity * p2.price) AS order_total FROM orders o2 JOIN order_items oi2 ON o2.id = oi2.order_id JOIN products p2 ON oi2.product_id = p2.id GROUP BY o2.id ) ) ORDER BY total_value DESC",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      }
+    ]
+  }
+}

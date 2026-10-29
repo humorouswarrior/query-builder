@@ -1,0 +1,341 @@
+{
+  "model": "coder",
+  "summary": [
+    {
+      "kind": "regex",
+      "tasks": 20,
+      "correct": 16,
+      "accuracy_pct": 80,
+      "self_verified": 16,
+      "verified_but_wrong": 3,
+      "correct_first_try": 8,
+      "avg_seconds": 18.2
+    },
+    {
+      "kind": "sql",
+      "tasks": 15,
+      "correct": 15,
+      "accuracy_pct": 100,
+      "self_verified": 15,
+      "verified_but_wrong": 0,
+      "correct_first_try": 15,
+      "avg_seconds": 18.0
+    }
+  ],
+  "results": {
+    "regex": [
+      {
+        "task": "a US ZIP code: 5 digits, optionally followed by a hyphen and",
+        "seconds": 11.8,
+        "pattern": "\\d{5}(?:-\\d{4})?",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "an ISO date YYYY-MM-DD with month 01-12 and day 01-31",
+        "seconds": 14.2,
+        "pattern": "\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a 24-hour time HH:MM from 00:00 to 23:59, always two digits ",
+        "seconds": 11.4,
+        "pattern": "(?:[01]\\d|2[0-3]):[0-5]\\d",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a hex colour: # followed by exactly 3 or exactly 6 hex digit",
+        "seconds": 10.1,
+        "pattern": "#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "an IPv4 address where each of the 4 dot-separated octets is ",
+        "seconds": 13.2,
+        "pattern": "(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a semantic version: three non-negative integers separated by",
+        "seconds": 33.1,
+        "pattern": "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z]+(?:\\.[0-9A-Za-z]+)*)?(?:\\+.*)?",
+        "verified": false,
+        "attempts": 3,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a lowercase snake_case identifier: starts with a lowercase l",
+        "seconds": 11.6,
+        "pattern": "[a-z][a-z0-9]*(?:_[a-z0-9]+)*",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a GitHub-style username: 1 to 39 characters of letters, digi",
+        "seconds": 22.9,
+        "pattern": "[a-zA-Z0-9_](?:[a-zA-Z0-9_-]|-(?!-)){0,37}",
+        "verified": false,
+        "attempts": 3,
+        "correct": false,
+        "hidden_failures": [
+          "abc-",
+          "my--name",
+          "a_b"
+        ]
+      },
+      {
+        "task": "an integer with optional leading minus sign and optional com",
+        "seconds": 18.2,
+        "pattern": "-?(?:\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?|\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?)",
+        "verified": true,
+        "attempts": 2,
+        "correct": false,
+        "hidden_failures": [
+          "1234567"
+        ]
+      },
+      {
+        "task": "an email address: local part of letters, digits, dots, under",
+        "seconds": 19.8,
+        "pattern": "[a-zA-Z0-9._%+-]+@(?:[a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}",
+        "verified": true,
+        "attempts": 2,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a MAC address: six pairs of hex digits separated by colons, ",
+        "seconds": 26.5,
+        "pattern": "([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}(:[0-9a-fA-F]{2})?",
+        "verified": true,
+        "attempts": 2,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a UUID in the 8-4-4-4-12 hex-digit format with hyphens, any ",
+        "seconds": 25.8,
+        "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a US dollar price: a $ sign, a whole number of dollars (opti",
+        "seconds": 12.5,
+        "pattern": "\\$\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})?",
+        "verified": true,
+        "attempts": 1,
+        "correct": false,
+        "hidden_failures": [
+          "$1000"
+        ]
+      },
+      {
+        "task": "a Markdown heading line: 1 to 6 # characters, then one space",
+        "seconds": 21.0,
+        "pattern": "#{1,6} \\S.*",
+        "verified": true,
+        "attempts": 3,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a git commit hash: 7 to 40 lowercase hexadecimal characters",
+        "seconds": 23.9,
+        "pattern": "[0-9a-f]{7,40}",
+        "verified": false,
+        "attempts": 3,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a password with at least 8 characters that contains at least",
+        "seconds": 28.3,
+        "pattern": "(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}",
+        "verified": false,
+        "attempts": 3,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "an Indian mobile number: optional +91 prefix, followed by 10",
+        "seconds": 25.9,
+        "pattern": "(?:\\+?91)?[6-9]\\d{9}",
+        "verified": true,
+        "attempts": 2,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "an image file name ending in .jpg, .jpeg or .png, case-insen",
+        "seconds": 10.1,
+        "pattern": "[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png)",
+        "verified": true,
+        "attempts": 1,
+        "correct": false,
+        "hidden_failures": [
+          "my.pic.jpeg"
+        ]
+      },
+      {
+        "task": "exactly one of these uppercase log levels: DEBUG, INFO, WARN",
+        "seconds": 12.6,
+        "pattern": "(?:DEBUG|INFO|WARN(?:ING)?|ERROR)",
+        "verified": true,
+        "attempts": 2,
+        "correct": true,
+        "hidden_failures": []
+      },
+      {
+        "task": "a Roman numeral for a number from 1 to 3999 in standard subt",
+        "seconds": 11.9,
+        "pattern": "(?:(?:M{0,3})(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))",
+        "verified": true,
+        "attempts": 1,
+        "correct": true,
+        "hidden_failures": []
+      }
+    ],
+    "sql": [
+      {
+        "task": "How many customers are there?",
+        "seconds": 9.6,
+        "sql": "SELECT COUNT(*) AS customer_count FROM customers",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "List the names of all products in the electronics category, ",
+        "seconds": 10.4,
+        "sql": "SELECT p.name FROM products p WHERE p.category = 'electronics' ORDER BY p.name ASC",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Number of orders for each status.",
+        "seconds": 16.2,
+        "sql": "SELECT status, COUNT(*) AS order_count FROM orders GROUP BY status ORDER BY order_count DESC;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Total revenue (quantity times unit price) from all orders th",
+        "seconds": 18.4,
+        "sql": "SELECT SUM(oi.quantity * p.price) AS total_revenue FROM orders o JOIN order_items oi ON o.id = oi.order_id JOIN products p ON oi.product_id = p.id WHERE o.status != 'cancelled'",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "The 3 products with the highest total quantity sold in order",
+        "seconds": 24.4,
+        "sql": "SELECT p.id, p.name, SUM(oi.quantity) AS total_quantity FROM products p JOIN order_items oi ON p.id = oi.product_id JOIN orders o ON oi.order_id = o.id WHERE o.status != 'cancelled' GROUP BY p.id, p.name ORDER BY total_quantity DESC LIMIT 3",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Names of customers who have never placed an order.",
+        "seconds": 16.9,
+        "sql": "SELECT c.name FROM customers c LEFT JOIN orders o ON c.id = o.customer_id WHERE o.id IS NULL;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Average order value for orders that are not cancelled, where",
+        "seconds": 20.0,
+        "sql": "SELECT AVG(order_value) AS avg_order_value FROM ( SELECT o.id, SUM(oi.quantity * p.price) AS order_value FROM orders o JOIN order_items oi ON o.id = oi.order_id JOIN products p ON oi.product_id = p.id WHERE o.status != 'cancelled' GROUP BY o.id )",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Number of customers in each city.",
+        "seconds": 13.3,
+        "sql": "SELECT city, COUNT(*) AS customer_count FROM customers WHERE city IS NOT NULL GROUP BY city ORDER BY customer_count DESC;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Number of orders per month in 2026, with the month as YYYY-M",
+        "seconds": 21.2,
+        "sql": "SELECT strftime('%Y-%m', ordered_at) AS month, COUNT(*) AS order_count FROM orders WHERE ordered_at >= '2026-01-01' AND ordered_at < '2027-01-01' GROUP BY month ORDER BY month;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "The most expensive product: its name and price.",
+        "seconds": 10.2,
+        "sql": "SELECT p.name, p.price FROM products p ORDER BY p.price DESC LIMIT 1",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Customers who spent more than 50000 in total on orders that ",
+        "seconds": 22.4,
+        "sql": "SELECT c.name, SUM(p.price * oi.quantity) AS total_spent FROM customers c JOIN orders o ON c.id = o.customer_id JOIN order_items oi ON o.id = oi.order_id JOIN products p ON oi.product_id = p.id WHERE o.status != 'cancelled' GROUP BY c.id, c.name HAVING total_spent > 50000 ORDER BY total_spent DESC",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "How many distinct customers have ordered at least one produc",
+        "seconds": 19.7,
+        "sql": "SELECT COUNT(DISTINCT o.customer_id) AS customer_count FROM orders o JOIN order_items oi ON o.id = oi.order_id JOIN products p ON oi.product_id = p.id WHERE p.category = 'home'",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Revenue (quantity times unit price) per product category for",
+        "seconds": 24.0,
+        "sql": "SELECT p.category, SUM(oi.quantity * p.price) AS revenue FROM orders o JOIN order_items oi ON o.id = oi.order_id JOIN products p ON oi.product_id = p.id WHERE o.status != 'cancelled' GROUP BY p.category ORDER BY revenue DESC",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "Orders that contain 3 or more different products: the order ",
+        "seconds": 24.9,
+        "sql": "SELECT o.id AS order_id, COUNT(DISTINCT oi.product_id) AS product_count FROM orders o JOIN order_items oi ON o.id = oi.order_id GROUP BY o.id HAVING COUNT(DISTINCT oi.product_id) >= 3 ORDER BY product_count DESC, o.id ASC",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      },
+      {
+        "task": "For each customer who has placed at least one order, their n",
+        "seconds": 18.2,
+        "sql": "SELECT c.name, MAX(o.ordered_at) AS most_recent_order_date FROM customers c JOIN orders o ON c.id = o.customer_id GROUP BY c.id, c.name ORDER BY c.name;",
+        "verified": true,
+        "attempts": 1,
+        "correct": true
+      }
+    ]
+  }
+}
