@@ -15,6 +15,62 @@ Needs the local server (`llm start`). Python standard library only.
 import argparse, json, os, re, sqlite3, sys, urllib.error, urllib.request
 
 URL = f"http://{os.environ.get('LLM_HOST', '127.0.0.1')}:{os.environ.get('LLM_PORT', '8080')}"
+
+
+# ── model backend: a local llama.cpp server (default) or a cloud OpenAI-compatible API ──────────────
+# local: llama-server at LLM_HOST:LLM_PORT (URL above). cloud: LLM_CLOUD_URL (default: Groq's free API), key from
+# LLM_CLOUD_KEY_FILE (or LLM_CLOUD_KEY), model LLM_CLOUD_MODEL. LLM_BACKEND sets the default ("local" or "cloud");
+# use_backend() switches it for one request, so a web interface can offer both.
+import contextlib as _ctxlib, contextvars as _ctxvars  # noqa: E402
+CLOUD_URL = os.environ.get("LLM_CLOUD_URL", "https://api.groq.com/openai").rstrip("/")
+CLOUD_MODEL = os.environ.get("LLM_CLOUD_MODEL", "openai/gpt-oss-120b")
+_BACKEND = _ctxvars.ContextVar("llm_backend", default=os.environ.get("LLM_BACKEND", "local"))
+
+
+def backend():
+    return _BACKEND.get()
+
+
+@_ctxlib.contextmanager
+def use_backend(name):
+    if name not in ("local", "cloud"):
+        raise ValueError(f"unknown backend {name!r} (local or cloud)")
+    token = _BACKEND.set(name)
+    try:
+        yield
+    finally:
+        _BACKEND.reset(token)
+
+
+def cloud_key():
+    path = os.environ.get("LLM_CLOUD_KEY_FILE")
+    if path:
+        with open(os.path.expanduser(path)) as f:
+            return f.read().strip()
+    return os.environ.get("LLM_CLOUD_KEY", "")
+
+
+def llm_url():
+    return CLOUD_URL if backend() == "cloud" else URL
+
+
+def llm_headers():
+    h = {"Content-Type": "application/json", "User-Agent": "llm-tools/1.0 (+https://github.com/humorouswarrior)"}
+    if backend() == "cloud":
+        h["Authorization"] = f"Bearer {cloud_key()}"
+    return h
+
+
+def llm_body(body):
+    """The request for the current backend: the cloud gets its own model and none of llama.cpp's own fields."""
+    if backend() != "cloud":
+        return body
+    body = {k: v for k, v in body.items() if k != "chat_template_kwargs"}
+    body["model"] = CLOUD_MODEL
+    body["max_tokens"] = max(body.get("max_tokens") or 0, 1024)  # reasoning tokens count against the limit
+    if "gpt-oss" in CLOUD_MODEL:
+        body["reasoning_effort"] = "low"
+    return body
 ATTEMPTS = 3      # normal retry budget…
 MAX_ATTEMPTS = 5  # …extended while each attempt fails fewer checks than the one before
 B, G, R, D, N = ("\033[1m", "\033[32m", "\033[31m", "\033[2m", "\033[0m") if sys.stdout.isatty() else ("",) * 5
@@ -22,6 +78,8 @@ B, G, R, D, N = ("\033[1m", "\033[32m", "\033[31m", "\033[2m", "\033[0m") if sys
 
 # ── local LLM ────────────────────────────────────────────────────────────────
 def pick_model(requested):
+    if backend() == "cloud":
+        return CLOUD_MODEL
     if requested:
         return requested
     try:
@@ -38,8 +96,7 @@ def ask_json(model, system, messages, schema):
             "messages": [{"role": "system", "content": system}, *messages],
             "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"},
             "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}}}
-    req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
+    req = urllib.request.Request(llm_url() + "/v1/chat/completions", json.dumps(llm_body(body)).encode(), llm_headers())
     try:
         with urllib.request.urlopen(req, timeout=300) as r:
             text = json.load(r)["choices"][0]["message"]["content"]
