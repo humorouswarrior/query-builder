@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - name: Git identity for the throwaway repositories the checks create
         run: git config --global user.name ci && git config --global user.email ci@localhost && git config --global init.defaultBranch main
