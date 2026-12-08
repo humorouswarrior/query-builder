@@ -82,10 +82,23 @@ def rate_limit_wait(status, headers, detail, attempt):
         wait = float(headers.get("retry-after") or 0)
     except ValueError:
         wait = 0
-    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)(ms|s)", detail or "")
+    m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)(ms|s)", detail or "")
     if m:
-        wait = max(wait, int(m.group(1) or 0) * 60 + float(m.group(2)) / (1000 if m.group(3) == "ms" else 1))
-    return min(max(wait, 1.0) + 0.5, 60.0)
+        wait = max(wait, int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60
+                   + float(m.group(3)) / (1000 if m.group(4) == "ms" else 1))
+    if wait > 60:  # a daily quota, not a per-minute one: retrying now would only hold the request for minutes
+        return None
+    return max(wait, 1.0) + 0.5
+
+
+def quota_message(status, detail):
+    """A cloud API's rate-limit reply, said plainly; other errors unchanged."""
+    if status != 429 or backend() != "cloud":
+        return detail
+    m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?", detail or "")
+    mins = (int(m.group(1) or 0) * 60 + int(m.group(2) or 0)) if m else 0
+    when = f"in about {mins} minutes" if mins > 1 else "in a minute"
+    return f"the cloud model's free quota is used up for now; try again {when}, or use the local model"
 
 
 def llm_open(req, timeout):
@@ -98,7 +111,7 @@ def llm_open(req, timeout):
             detail = e.read().decode(errors="replace")
             wait = rate_limit_wait(e.code, e.headers, detail, attempt)
             if wait is None:
-                e.detail = detail
+                e.detail = quota_message(e.code, detail)
                 raise
             _time.sleep(wait)
 ATTEMPTS = 3      # normal retry budget…
