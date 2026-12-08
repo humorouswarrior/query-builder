@@ -2,13 +2,15 @@
 
 # Regex / SQL Builder: `qbuild`
 
-[![CI](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml) [![Live demo](https://img.shields.io/badge/live%20demo-try%20it-e0a85a)](https://tools.130-210-42-157.sslip.io/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > **TL;DR**
 >
 > - **What:** describe a query or a pattern in English and get SQL or a regular expression from a local LLM.
 > - **Why trust it:** SQL is compiled, run and cross-checked against a second query written a different way (74 of 75 right, none confidently wrong); regexes must pass test strings written before the pattern.
 > - **Try it:** `qbuild sql "top 5 customers by spend" --db shop.db --run` · `qbuild regex "a 24-hour time HH:MM"`.
+
+**▶ [Try the live demo](https://tools.130-210-42-157.sslip.io/)**: plain English to SQL or a regex in the browser, with every check shown (through [llm-mcp](https://github.com/humorouswarrior/llm-mcp)'s playground). The demo runs on a free cloud model; run it yourself and it uses your own llama.cpp server (or the cloud, if you give it a key).
 
 **Project 1.10** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-1--starter-an-afternoon). Describe what you want in plain English and get a **regex** or a **SQL query** from your local LLM. Every answer is **tested on your machine before you see it**.
 
