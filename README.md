@@ -1,6 +1,14 @@
+<p align="center"><img src="assets/banner.svg" alt="query-builder: Plain English to SQL and regex, verified before you see it" width="100%"></p>
+
 # Regex / SQL Builder: `qbuild`
 
 [![CI](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+> **TL;DR**
+>
+> - **What:** describe a query or a pattern in English and get SQL or a regular expression from a local LLM.
+> - **Why trust it:** SQL is compiled, run and cross-checked against a second query written a different way (74 of 75 right, none confidently wrong); regexes must pass test strings written before the pattern.
+> - **Try it:** `qbuild sql "top 5 customers by spend" --db shop.db --run` · `qbuild regex "a 24-hour time HH:MM"`.
 
 **Project 1.10** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-1--starter-an-afternoon). Describe what you want in plain English and get a **regex** or a **SQL query** from your local LLM. Every answer is **tested on your machine before you see it**.
 
