@@ -1,5 +1,7 @@
 # Regex / SQL Builder: `qbuild`
 
+[![CI](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/query-builder/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Project 1.10** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-1--starter-an-afternoon). Describe what you want in plain English and get a **regex** or a **SQL query** from your local LLM. Every answer is **tested on your machine before you see it**.
 
 > 🧭 **New here?** Read the step-by-step **[HOW-TO-USE.md](HOW-TO-USE.md)**. This README covers how it works, how well it works, and the tests.

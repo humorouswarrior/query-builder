@@ -1,0 +1,25 @@
+# Every push: the project's offline checks (no model needed) and a lint pass for real bugs (syntax errors,
+# undefined names). The model-backed evaluations run locally against llama.cpp (see the README).
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Git identity for the throwaway repositories the checks create
+        run: git config --global user.name ci && git config --global user.email ci@localhost && git config --global init.defaultBranch main
+      - name: Lint (Ruff, bug-class rules only)
+        run: pipx run ruff==0.8.4 check --select E9,F63,F7,F82 qbuild tests/
+      - name: test_qbuild.py Offline
+        run: python3 tests/test_qbuild.py Offline
